@@ -7,6 +7,17 @@ echo "installer-ai-dev" > /home/botuser/app/.instance-id
 # Custom DNF installs must pin UBI repos; Dockerfile repo flags do not carry here.
 # dnf --disableplugin=subscription-manager --disablerepo='*' --enablerepo='ubi-*' install -y --nodocs <package>
 
+# Hermetic Konflux builds: this repository's artifacts.lock.yaml feeds the
+# cachi2 prefetch ({"type":"generic","path":"."} entry). The envtest tarballs
+# below come from /cachi2/output/deps/generic instead of GitHub. The
+# setup-envtest go install is skipped — the module is not in the gomod
+# prefetch and the existing runtime fallback covers it. Dockerfile.runner
+# sources /cachi2/cachi2.env before this script runs.
+hermetic_artifact() {
+    local f="/cachi2/output/deps/generic/$1"
+    [ -f "$f" ] && echo "$f"
+}
+
 # --- envtest assets -------------------------------------------------------
 # The Installer squad repos run `make test` through controller-runtime envtest,
 # which needs etcd + kube-apiserver + kubectl binaries at runtime. The `go`
@@ -31,13 +42,20 @@ for version in ${ENVTEST_VERSIONS}; do
     continue
   fi
 
+  envtest_archive="envtest-v${version}-linux-${ENVTEST_ARCH}.tar.gz"
   tmpdir="$(mktemp -d)"
-  url="https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v${version}/envtest-v${version}-linux-${ENVTEST_ARCH}.tar.gz"
+  trap 'rm -rf -- "$tmpdir"' EXIT
 
-  if ! curl -fsSL "${url}" -o "${tmpdir}/envtest.tar.gz"; then
-    echo "WARNING: no envtest release for ${version}; ${url}" >&2
-    rm -rf "${tmpdir}"
-    continue
+  if [ -n "$(hermetic_artifact "${envtest_archive}")" ]; then
+    # Hermetic: checksummed copy from the cachi2 prefetch
+    cp "$(hermetic_artifact "${envtest_archive}")" "${tmpdir}/envtest.tar.gz"
+  else
+    url="https://github.com/kubernetes-sigs/controller-tools/releases/download/envtest-v${version}/${envtest_archive}"
+    if ! curl -fsSL "${url}" -o "${tmpdir}/envtest.tar.gz"; then
+      echo "WARNING: no envtest release for ${version}; ${url}" >&2
+      rm -rf "${tmpdir}"
+      continue
+    fi
   fi
 
   tar -xzf "${tmpdir}/envtest.tar.gz" -C "${tmpdir}"
@@ -58,7 +76,13 @@ chown -R botuser:botuser /home/botuser/.local/share/kubebuilder-envtest 2>/dev/n
 # --- setup-envtest --------------------------------------------------------
 # Repos build this into ./bin on demand, but not every cycle has a reachable
 # module proxy. Provide a shared copy on PATH as a fallback.
-if command -v go >/dev/null 2>&1; then
+#
+# Skipped under hermetic builds: the module is not part of the gomod
+# prefetch and go install would need the network. The existing warning
+# covers it — repos fall back to building setup-envtest at cycle time.
+if [ -f /cachi2/cachi2.env ]; then
+  echo "NOTE: hermetic build; skipping setup-envtest go install (repos fetch it at cycle time)" >&2
+elif command -v go >/dev/null 2>&1; then
   GOBIN=/usr/local/bin go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.19 || \
     echo "WARNING: setup-envtest install failed; repos will fetch it at cycle time" >&2
 else

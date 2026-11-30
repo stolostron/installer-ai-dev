@@ -38,10 +38,10 @@ spec:
   # install. Flipping this to "true" breaks the build until the upstream
   # Dockerfile is made hermetic-capable.
   - name: hermetic
-    value: "false"
+    value: "true"
   # Prefetch the ecosystems Hermeto can lock so SBOM attribution stays accurate.
   - name: prefetch-input
-    value: '[{"type":"npm","path":"dev-bot/coordinator"},{"type":"gomod","path":"dev-bot/proxy/executor"}]'
+    value: '[ {"type":"gomod","path":"dev-bot/proxy/executor"}, {"type":"pip","path":"dev-bot","requirements_files":["requirements.txt","requirements-tools.txt"],"requirements_build_files":["requirements-build.txt"],"binary":{}}, {"type":"npm","path":"dev-bot/coordinator"}, {"type":"npm","path":"dev-bot/opencode"}, {"type":"generic","path":"dev-bot"}, {"type":"rpm","path":"dev-bot"}, {"type":"generic","path":"."} ]'
   pipelineSpec:
     description: |
       This pipeline is ideal for building multi-arch container images from a Containerfile while maintaining trust after pipeline customization.
